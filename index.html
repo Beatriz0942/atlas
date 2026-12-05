@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas</title>
+<style>
+  :root{--bg:#10202e;--panel:#172c3f;--line:#2a4358;--text:#ece6d6;--muted:#9fb0bd;--brass:#d2a85a;--me:#1f3a52}
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--text);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;justify-content:center}
+  main{width:100%;max-width:720px;height:100%;display:flex;flex-direction:column;padding:20px 16px}
+  header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+  h1{font:700 2.4rem/1 "Iowan Old Style",Georgia,serif;margin:0;letter-spacing:.02em}
+  #status{color:var(--muted);font-size:.9rem}
+  #log{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:4px 2px 12px}
+  .msg{max-width:85%;padding:10px 14px;border-radius:14px;border:1px solid var(--line);background:var(--panel);overflow-wrap:anywhere}
+  .msg.eu{align-self:flex-end;background:var(--me)}
+  .msg a{color:var(--brass)}
+  .barra{display:flex;gap:8px;align-items:center;padding-top:8px;border-top:1px solid var(--line)}
+  #entrada{flex:1;min-width:0;padding:12px 14px;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit}
+  button{font:inherit;cursor:pointer;border-radius:12px;border:1px solid var(--line);background:var(--panel);color:var(--text);padding:12px 16px}
+  #mic{width:52px;height:52px;padding:0;border-radius:50%;background:var(--brass);color:#10202e;border-color:var(--brass);font-size:1.3rem}
+  #mic.ouvindo{box-shadow:0 0 0 6px rgba(210,168,90,.3)}
+  :focus-visible{outline:2px solid var(--brass);outline-offset:2px}
+  details{margin:0 0 10px;color:var(--muted);font-size:.9rem}
+  summary{cursor:pointer}
+  #chave{width:100%;margin-top:6px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--text);font:inherit}
+  @media (prefers-reduced-motion:no-preference){#mic{transition:box-shadow .2s}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Atlas</h1>
+    <span id="status">Toque no microfone ou digite um comando.</span>
+  </header>
+
+  <details>
+    <summary>Chave da OpenAI (só para perguntas ao ChatGPT)</summary>
+    <input id="chave" type="password" placeholder="Cole sua chave aqui. Ela fica só nesta página." autocomplete="off">
+  </details>
+
+  <div id="log" aria-live="polite"></div>
+
+  <div class="barra">
+    <button id="mic" aria-label="Falar com o Atlas">🎤</button>
+    <input id="entrada" type="text" placeholder="Ex.: abrir youtube, tocar rock, que horas são" autocomplete="off">
+    <button id="enviar">Enviar</button>
+  </div>
+</main>
+
+<script>
+const log = document.getElementById('log');
+const entrada = document.getElementById('entrada');
+const statusEl = document.getElementById('status');
+const micBtn = document.getElementById('mic');
+
+function msg(texto, eu, html) {
+  const d = document.createElement('div');
+  d.className = 'msg' + (eu ? ' eu' : '');
+  if (html) d.innerHTML = html; else d.textContent = texto;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+function falar(texto, html) {
+  msg(texto, false, html);
+  if (!('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(texto);
+  u.lang = 'pt-BR';
+  speechSynthesis.speak(u);
+}
+
+function abrir(url, rotulo) {
+  const w = window.open(url, '_blank');
+  if (w) falar('Abrindo ' + rotulo + '.');
+  else falar('O navegador bloqueou a janela. Clique no link para abrir.',
+             'O navegador bloqueou a janela. <a href="' + url + '" target="_blank" rel="noopener">Abrir ' + rotulo + '</a>');
+}
+
+/* ---------- Tarefas (ficam salvas no navegador) ---------- */
+function lerTarefas() {
+  try { return JSON.parse(localStorage.getItem('atlas-tarefas') || '[]'); } catch (e) { return []; }
+}
+function salvarTarefas(t) {
+  try { localStorage.setItem('atlas-tarefas', JSON.stringify(t)); } catch (e) {}
+}
+
+/* ---------- ChatGPT ---------- */
+async function perguntarChatGpt(pergunta) {
+  const chave = document.getElementById('chave').value.trim();
+  if (!chave) return 'Para perguntas gerais, cole sua chave da OpenAI no campo acima.';
+  try {
+    const r = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + chave},
+      body: JSON.stringify({
+        model: 'gpt-4o-mini',
+        messages: [
+          {role: 'system', content: 'Responda de forma curta e clara, em português.'},
+          {role: 'user', content: pergunta}
+        ]
+      })
+    });
+    const j = await r.json();
+    if (j.error) return 'Erro da OpenAI: ' + j.error.message;
+    return j.choices[0].message.content;
+  } catch (e) {
+    return 'Não consegui falar com o ChatGPT. Verifique sua internet.';
+  }
+}
+
+/* ---------- Comandos ---------- */
+const SITES = {
+  youtube: 'https://youtube.com', google: 'https://google.com',
+  github: 'https://github.com', gmail: 'https://mail.google.com',
+  whatsapp: 'https://web.whatsapp.com'
+};
+
+async function processar(texto) {
+  let c = texto.toLowerCase().trim().replace(/^atlas[,\s]*/, '');
+  if (!c) { falar('Pois não?'); return; }
+
+  if (/\b(abrir|abra) (o )?(vs ?code|vscode)\b/.test(c)) {
+    falar('Abrindo o VS Code.');
+    location.href = 'vscode://';
+  } else if (/\b(abrir|abra)\b/.test(c)) {
+    const nome = Object.keys(SITES).find(n => c.includes(n));
+    if (nome) abrir(SITES[nome], nome);
+    else falar('Qual site você quer abrir? Posso abrir: ' + Object.keys(SITES).join(', ') + '.');
+  } else if (/\b(tocar|toque)\b/.test(c)) {
+    const busca = c.replace(/\b(tocar|toque)\b/, '').trim();
+    abrir('https://www.youtube.com/results?search_query=' + encodeURIComponent(busca), 'a busca por ' + busca);
+  } else if (c.includes('adicionar tarefa')) {
+    const t = c.replace('adicionar tarefa', '').trim();
+    if (!t) { falar('Qual é a tarefa?'); return; }
+    const lista = lerTarefas(); lista.push(t); salvarTarefas(lista);
+    falar('Tarefa adicionada: ' + t + '.');
+  } else if (c.includes('minhas tarefas') || c.includes('listar tarefas')) {
+    const lista = lerTarefas();
+    falar(lista.length ? 'Suas tarefas: ' + lista.join(', ') + '.' : 'Você não tem tarefas.');
+  } else if (c.includes('limpar tarefas')) {
+    salvarTarefas([]); falar('Lista de tarefas apagada.');
+  } else if (c.includes('horas')) {
+    falar('São ' + new Date().toLocaleTimeString('pt-BR', {hour: '2-digit', minute: '2-digit'}) + '.');
+  } else if (/\b(tchau|sair|encerrar)\b/.test(c)) {
+    falar('Até logo!');
+  } else {
+    statusEl.textContent = 'Pensando…';
+    const resp = await perguntarChatGpt(texto);
+    statusEl.textContent = 'Pronto.';
+    falar(resp);
+  }
+}
+
+function enviarTexto() {
+  const t = entrada.value.trim();
+  if (!t) return;
+  entrada.value = '';
+  msg(t, true);
+  processar(t);
+}
+document.getElementById('enviar').onclick = enviarTexto;
+entrada.addEventListener('keydown', e => { if (e.key === 'Enter') enviarTexto(); });
+
+/* ---------- Reconhecimento de voz ---------- */
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+if (!SR) {
+  micBtn.disabled = true;
+  statusEl.textContent = 'Voz indisponível neste navegador. Use o Chrome ou o Edge, ou digite.';
+} else {
+  const rec = new SR();
+  rec.lang = 'pt-BR';
+  rec.interimResults = false;
+  rec.onstart = () => { micBtn.classList.add('ouvindo'); statusEl.textContent = 'Ouvindo…'; };
+  rec.onend = () => { micBtn.classList.remove('ouvindo'); statusEl.textContent = 'Toque no microfone ou digite um comando.'; };
+  rec.onerror = e => { statusEl.textContent = e.error === 'not-allowed' ? 'Permita o uso do microfone no navegador.' : 'Não entendi. Tente de novo.'; };
+  rec.onresult = e => { const t = e.results[0][0].transcript; msg(t, true); processar(t); };
+  micBtn.onclick = () => { try { rec.start(); } catch (e) { rec.stop(); } };
+}
+
+falar('Atlas online. Fale ou digite um comando.');
+</script>
+</body>
+</html>
